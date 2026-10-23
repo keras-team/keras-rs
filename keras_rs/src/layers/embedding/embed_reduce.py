@@ -57,7 +57,7 @@ def _sparse_ones_like(
 
         # Ensure shape is copied exactly for compatibility in graph mode.
         x_shape = x.shape
-        y = tf.SparseTensor(
+        y = tf.SparseTensor(  # pyrefly: ignore[direct-abstract-base-instantiation]
             x.indices, tf.ones_like(x.values, dtype=dtype), x.dense_shape
         )
         y.set_shape(x_shape)

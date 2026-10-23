@@ -1,6 +1,7 @@
 # Tensorflow.
 tensorflow-cpu;sys_platform != 'darwin'
 tensorflow;sys_platform == 'darwin'
+types-tensorflow
 
 # Torch.
 --extra-index-url https://download.pytorch.org/whl/cpu
