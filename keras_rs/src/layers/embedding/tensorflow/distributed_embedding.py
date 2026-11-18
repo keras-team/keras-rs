@@ -86,8 +86,6 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
         ],
         table_stacking: str | Sequence[str] | Sequence[Sequence[str]],
     ) -> None:
-        self._table_stacking = table_stacking
-
         strategy = tf.distribute.get_strategy()
         if not self._is_tpu_strategy(strategy):
             raise ValueError(
@@ -213,23 +211,8 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
         )
         return output_shapes
 
-    def _sparsecore_build(self, input_shapes: dict[str, types.Shape]) -> None:
-        if isinstance(
-            self._tpu_embedding, tf.tpu.experimental.embedding.TPUEmbedding
-        ):
-            tf_input_shapes = keras.tree.map_shape_structure(
-                tf.TensorShape, input_shapes
-            )
-            tpu_embedding_build = tf.autograph.to_graph(
-                self._tpu_embedding.build, recursive=False
-            )
-            tpu_embedding_build(
-                self._tpu_embedding, per_replica_input_shapes=tf_input_shapes
-            )
-        elif isinstance(
-            self._tpu_embedding, tf.tpu.experimental.embedding.TPUEmbeddingV2
-        ):
-            self._tpu_embedding.build()
+    def _sparsecore_build(self) -> None:
+        self._tpu_embedding.build()
 
     def _sparsecore_call(
         self,

@@ -538,6 +538,7 @@ class DistributedEmbeddingTest(testing.TestCase, parameterized.TestCase):
         if keras.backend.backend() == "jax":
             preprocessed = layer.preprocess(inputs, weights)
             if jit_compile:
+                layer.build()
                 # Determine explicit shardings/layouts for jit compilation
                 # (required for sparsecore computations).
                 trainable_layouts = keras.tree.map_structure(

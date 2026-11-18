@@ -1,4 +1,3 @@
-import collections
 import dataclasses
 import importlib.util
 import typing
@@ -397,10 +396,12 @@ class DistributedEmbedding(keras.layers.Layer):
 
     #### Direct invocation
 
-    The `DistributedEmbedding` layer can also be invoked directly.  Explicit
+    The `DistributedEmbedding` layer can also be invoked directly. Building the
+    layer is required before using the layer. Additionally, explicit
     preprocessing is required when used with JIT compilation.
     ```python
     # Call the layer directly.
+    embedding_layer.build()
     activations = embedding_layer(my_inputs, my_weights)
 
     # Call the layer with JIT compilation and explicitly preprocessed inputs.
@@ -487,19 +488,19 @@ class DistributedEmbedding(keras.layers.Layer):
     ) -> None:
         super().__init__(**kwargs)
 
-        self._init_feature_configs_structures(feature_configs)
+        self._init_feature_configs_structures(feature_configs, table_stacking)
 
         # Initialize for features placed on "sparsecore".
         if "sparsecore" in self._placement_to_path_to_feature_config:
             self._sparsecore_init(
                 self._placement_to_path_to_feature_config["sparsecore"],
-                table_stacking,
+                self._table_stacking,
             )
         # Initialize for features placed on "default_device".
         if "default_device" in self._placement_to_path_to_feature_config:
             self._default_device_init(
                 self._placement_to_path_to_feature_config["default_device"],
-                table_stacking,
+                self._table_stacking,
             )
 
         self.update_stats = update_stats
@@ -508,6 +509,7 @@ class DistributedEmbedding(keras.layers.Layer):
     def _init_feature_configs_structures(
         self,
         feature_configs: types.Nested[FeatureConfig],
+        table_stacking: str | Sequence[str] | Sequence[Sequence[str]],
     ) -> None:
         """Initializations for efficiently transforming nested structures.
 
@@ -549,10 +551,12 @@ class DistributedEmbedding(keras.layers.Layer):
             feature_configs: The deeply nested structure of `FeatureConfig` or
                 `tf.tpu.experimental.embedding.FeatureConfig` as provided by the
                 user.
+            table_stacking: The table stacking as provided by the user.
         """
         # Needs to be assigned with `no_automatic_dependency_tracking` to not
         # alter the data structure types.
         self._feature_configs = feature_configs
+        self._table_stacking = table_stacking
 
         placement_and_paths: list[PlacementAndPath] = []
         paths_and_feature_configs = keras.tree.flatten_with_path(
@@ -598,42 +602,22 @@ class DistributedEmbedding(keras.layers.Layer):
             )
         )
 
-    def build(self, input_shapes: types.Nested[types.Shape]) -> None:
+    def build(
+        self, input_shapes: types.Nested[types.Shape] | None = None
+    ) -> None:
         if self.built:
             return
 
-        self._verify_input_shapes(input_shapes)
-
-        # Go from deeply nested structure to placement -> path -> input shape.
-        placement_to_path_to_input_shape: collections.defaultdict[
-            str, dict[str, types.Shape]
-        ] = collections.defaultdict(dict)
-
-        def populate_placement_to_path_to_input_shape(
-            pp: PlacementAndPath, input_shape: types.Shape
-        ) -> None:
-            placement_to_path_to_input_shape[pp.placement][pp.path] = (
-                input_shape
-            )
-
-        keras.tree.map_structure_up_to(
-            self._feature_deeply_nested_placement_and_paths,
-            populate_placement_to_path_to_input_shape,
-            self._feature_deeply_nested_placement_and_paths,
-            input_shapes,
-        )
+        if input_shapes is not None and not self._is_preprocessed(input_shapes):
+            self._verify_input_shapes(input_shapes)
 
         # Build for features placed on "sparsecore".
-        if "sparsecore" in placement_to_path_to_input_shape:
-            self._sparsecore_build(
-                placement_to_path_to_input_shape["sparsecore"]
-            )
+        if "sparsecore" in self._placement_to_path_to_feature_config:
+            self._sparsecore_build()
 
         # Build for features placed on "default_device".
-        if "default_device" in placement_to_path_to_input_shape:
-            self._default_device_build(
-                placement_to_path_to_input_shape["default_device"]
-            )
+        if "default_device" in self._placement_to_path_to_feature_config:
+            self._default_device_build()
 
         super().build(input_shapes)
 
@@ -646,8 +630,10 @@ class DistributedEmbedding(keras.layers.Layer):
         """Preprocesses and reformats the data for consumption by the model.
 
         For the JAX backend, converts the input data to a hardward-dependent
-        format required for use with SparseCores.  Calling `preprocess`
-        explicitly is only necessary to enable `jit_compile = True`.
+        format required for use with SparseCores. Calling `preprocess`
+        explicitly is only necessary to enable `jit_compile = True` or using
+        `jax.jit` on `stateless_call` on this layer. Note that calling `build`
+        is also necessary before using `jax.jit` on `stateless_call`.
 
         For non-JAX backends, preprocessing will bundle together the inputs and
         weights, and separate the inputs by device placement.  This step is
@@ -667,12 +653,6 @@ class DistributedEmbedding(keras.layers.Layer):
         keras.tree.assert_same_structure(self._feature_configs, inputs)
         if weights is not None:
             keras.tree.assert_same_structure(self._feature_configs, weights)
-
-        if not self.built:
-            input_shapes = keras.tree.map_structure(
-                lambda array: tuple(array.shape), inputs
-            )
-            self.build(input_shapes)
 
         # Go from deeply nested to nested dict placement -> path -> input.
         def to_placement_to_path(
@@ -860,13 +840,10 @@ class DistributedEmbedding(keras.layers.Layer):
                 )
                 self._default_device_embedding_layers[path] = embedding_layer
 
-    def _default_device_build(
-        self, input_shapes: dict[str, types.Shape]
-    ) -> None:
-        for path, input_shape in input_shapes.items():
-            embedding_layer = self._default_device_embedding_layers[path]
+    def _default_device_build(self) -> None:
+        for embedding_layer in self._default_device_embedding_layers.values():
             if not embedding_layer.built:
-                embedding_layer.build(input_shape)
+                embedding_layer.build()
 
     def _default_device_preprocess(
         self,
@@ -1021,8 +998,7 @@ class DistributedEmbedding(keras.layers.Layer):
 
         raise self._unsupported_placement_error("sparsecore")
 
-    def _sparsecore_build(self, input_shapes: dict[str, types.Shape]) -> None:
-        del input_shapes
+    def _sparsecore_build(self) -> None:
         raise self._unsupported_placement_error("sparsecore")
 
     def _sparsecore_preprocess(
@@ -1097,8 +1073,7 @@ class DistributedEmbedding(keras.layers.Layer):
             serialize_feature_config, self._feature_configs
         )
         config["tables"] = table_config_dicts
-        if hasattr(self, "_table_stacking"):
-            config["table_stacking"] = self._table_stacking
+        config["table_stacking"] = self._table_stacking
         return config
 
     @classmethod
