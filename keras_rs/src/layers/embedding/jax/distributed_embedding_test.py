@@ -479,6 +479,7 @@ class DistributedEmbeddingLayerTest(parameterized.TestCase):
         target_stacking=[
             "auto",
             [["table:0", "table:1", "table:2"]],
+            [["table:1", "table:2"]],
         ],
     )
     def test_save_and_restore(
@@ -529,12 +530,6 @@ class DistributedEmbeddingLayerTest(parameterized.TestCase):
         )
         model = WrapperModel(layer)
         model.compile(jit_compile=True, loss="mse")
-
-        # Build model and DistributedEmbedding before preprocess is called.
-        sample_ids, _ = keras_test_utils.create_random_samples(
-            feature_configs_dict, ragged=ragged, seed=0
-        )
-        model.build(keras.tree.map_structure(lambda x: x.shape, sample_ids))
 
         # Fit model to different dataset.
         training_dataset = keras_test_utils.RandomInputSampleDataset(
