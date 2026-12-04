@@ -1,6 +1,8 @@
 name: Publish to PyPI
 
-on: push
+on:
+  release:
+    types: [created]
 
 permissions:
   contents: read
@@ -11,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
