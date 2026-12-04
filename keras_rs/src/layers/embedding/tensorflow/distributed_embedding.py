@@ -1,4 +1,4 @@
-from typing import Any, Callable, Sequence, TypeAlias
+from typing import Any, Callable, Sequence
 
 import keras
 import tensorflow as tf
@@ -10,10 +10,6 @@ from keras_rs.src.layers.embedding.tensorflow import config_conversion
 from keras_rs.src.utils import keras_utils
 
 FeatureConfig = distributed_embedding_config.FeatureConfig
-TableConfig = distributed_embedding_config.TableConfig
-
-# Placeholder of tf.tpu.experimental.embedding._Optimizer which is not exposed.
-TfTpuOptimizer: TypeAlias = Any
 
 
 GRADIENT_TRAP_DUMMY_NAME = "_gradient_trap_dummy"
@@ -24,41 +20,6 @@ UNSUPPORTED = tf.tpu.experimental.HardwareFeature.EmbeddingFeature.UNSUPPORTED
 
 class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
     """TensorFlow implementation of the TPU embedding layer."""
-
-    def __init__(
-        self,
-        feature_configs: types.Nested[
-            FeatureConfig | tf.tpu.experimental.embedding.FeatureConfig
-        ],
-        *,
-        table_stacking: (
-            str | Sequence[str] | Sequence[Sequence[str]]
-        ) = "auto",
-        update_stats: bool = False,
-        **kwargs: Any,
-    ) -> None:
-        # `update_stats` is supported only on JAX.
-        if update_stats:
-            raise ValueError(
-                "`update_stats` cannot be True for the TensorFlow backend."
-            )
-
-        # Intercept arguments that are supported only on TensorFlow.
-        self._optimizer = kwargs.pop("optimizer", None)
-        self._pipeline_execution_with_tensor_core = kwargs.pop(
-            "pipeline_execution_with_tensor_core", False
-        )
-        self._sparse_core_embedding_config = kwargs.pop(
-            "sparse_core_embedding_config", None
-        )
-
-        # Mark as True by default for `_verify_input_shapes`. This will be
-        # updated in `_sparsecore_init` if applicable.
-        self._using_keras_rs_configuration = True
-
-        super().__init__(
-            feature_configs, table_stacking=table_stacking, **kwargs
-        )
 
     @classmethod
     def _is_tpu_strategy(cls, strategy: tf.distribute.Strategy) -> bool:
@@ -80,10 +41,7 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
     @keras_utils.no_automatic_dependency_tracking
     def _sparsecore_init(
         self,
-        feature_configs: dict[
-            str,
-            FeatureConfig | tf.tpu.experimental.embedding.FeatureConfig,
-        ],
+        feature_configs: dict[str, FeatureConfig],
         table_stacking: str | Sequence[str] | Sequence[Sequence[str]],
     ) -> None:
         strategy = tf.distribute.get_strategy()
@@ -97,48 +55,18 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
             strategy.extended.tpu_hardware_feature.embedding_feature
         )
 
-        self._using_keras_rs_configuration = isinstance(
-            next(iter(feature_configs.values())), FeatureConfig
-        )
-        if self._using_keras_rs_configuration:
-            if self._sparse_core_embedding_config is not None:
-                raise ValueError(
-                    "The `sparse_core_embedding_config` argument is only "
-                    "supported when using "
-                    "`tf.tpu.experimental.embedding.FeatureConfig` instances "
-                    "for the configuration."
-                )
-            self._tpu_feature_configs, self._sparse_core_embedding_config = (
-                config_conversion.keras_to_tf_tpu_configuration(
-                    feature_configs,
-                    table_stacking,
-                    strategy.num_replicas_in_sync,
-                )
+        tpu_feature_configs, sparse_core_embedding_config = (
+            config_conversion.keras_to_tf_tpu_configuration(
+                feature_configs,
+                table_stacking,
+                strategy.num_replicas_in_sync,
             )
-        else:
-            if table_stacking != "auto":
-                raise ValueError(
-                    "The `table_stacking` argument is not supported when using "
-                    "`tf.tpu.experimental.embedding.FeatureConfig` for the "
-                    "configuration. You can use the `disable_table_stacking` "
-                    "attribute of "
-                    "`tf.tpu.experimental.embedding.SparseCoreEmbeddingConfig` "
-                    "to disable table stacking."
-                )
-            self._tpu_feature_configs = (
-                config_conversion.clone_tf_tpu_feature_configs(feature_configs)
-            )
-
-        self._tpu_optimizer = config_conversion.to_tf_tpu_optimizer(
-            self._optimizer
         )
 
         if tpu_embedding_feature == EMBEDDING_FEATURE_V2:
             self._tpu_embedding = tf.tpu.experimental.embedding.TPUEmbeddingV2(
-                self._tpu_feature_configs,
-                self._tpu_optimizer,
-                self._pipeline_execution_with_tensor_core,
-                self._sparse_core_embedding_config,
+                feature_config=tpu_feature_configs,
+                sparse_core_embedding_config=sparse_core_embedding_config,
             )
         elif tpu_embedding_feature == UNSUPPORTED:
             raise ValueError(
@@ -160,56 +88,6 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
             trainable=True,
             dtype=tf.float32,
         )
-
-    def compute_output_shape(
-        self, input_shapes: types.Nested[types.Shape]
-    ) -> types.Nested[types.Shape]:
-        if self._using_keras_rs_configuration:
-            return super().compute_output_shape(input_shapes)
-
-        def _compute_output_shape(
-            feature_config: tf.tpu.experimental.embedding.FeatureConfig,
-            input_shape: types.Shape,
-        ) -> types.Shape:
-            if len(input_shape) < 1:
-                raise ValueError(
-                    f"Received input shape {input_shape}. Rank must be 1 or "
-                    "above."
-                )
-            max_sequence_length: int = feature_config.max_sequence_length
-            embed_dim = feature_config.table.dim
-            if (
-                feature_config.output_shape is not None
-                and feature_config.output_shape.rank is not None
-            ):
-                return tuple(feature_config.output_shape.as_list())
-            elif (
-                len(input_shape) == 2
-                and input_shape[-1] != 1
-                and max_sequence_length > 0
-            ):
-                # Update the input shape with the max sequence length. Only
-                # update when:
-                # 1. Input feature is 2D ragged or sparse tensor.
-                # 2. Output shape is not set and max sequence length is set.
-                return tuple(input_shape[:-1]) + (
-                    max_sequence_length,
-                    embed_dim,
-                )
-            elif len(input_shape) == 1:
-                return tuple(input_shape) + (embed_dim,)
-            else:
-                return tuple(input_shape[:-1]) + (embed_dim,)
-
-        output_shapes: types.Nested[types.Shape] = (
-            keras.tree.map_structure_up_to(
-                self._feature_configs,
-                _compute_output_shape,
-                self._feature_configs,
-                input_shapes,
-            )
-        )
-        return output_shapes
 
     def _sparsecore_build(self) -> None:
         self._tpu_embedding.build()
@@ -252,14 +130,14 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
         num_sc_per_device = tpu_hardware.num_embedding_devices_per_chip
         num_shards = strategy.num_replicas_in_sync * num_sc_per_device
 
-        def populate_table(
-            feature_config: tf.tpu.experimental.embedding.FeatureConfig,
-        ) -> None:
+        for feature_config in self._placement_to_path_to_feature_config[
+            "sparsecore"
+        ].values():
             table_name = feature_config.table.name
             if table_name in tables:
-                return
+                continue
 
-            embedding_dim = feature_config.table.dim
+            embedding_dim = feature_config.table.embedding_dim
             table = self._tpu_embedding.embedding_tables[table_name]
 
             # This table has num_sparse_cores mod shards, so we need to slice,
@@ -276,16 +154,7 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
                 : feature_config.table.vocabulary_size, :
             ]
 
-        keras.tree.map_structure(populate_table, self._tpu_feature_configs)
         return tables
-
-    def _verify_input_shapes(
-        self, input_shapes: types.Nested[types.Shape]
-    ) -> None:
-        if self._using_keras_rs_configuration:
-            return super()._verify_input_shapes(input_shapes)
-        # `tf.tpu.experimental.embedding.FeatureConfig` does not provide any
-        # information about the input shape, so there is nothing to verify.
 
     def _tpu_embedding_lookup(
         self,
@@ -336,8 +205,3 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
         )
         children.pop(GRADIENT_TRAP_DUMMY_NAME, None)
         return children
-
-
-DistributedEmbedding.__doc__ = (
-    base_distributed_embedding.DistributedEmbedding.__doc__
-)
