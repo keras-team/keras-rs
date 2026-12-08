@@ -503,6 +503,12 @@ class DistributedEmbedding(keras.layers.Layer):
                 self._table_stacking,
             )
 
+        # `update_stats` is supported only on JAX.
+        if update_stats and keras.backend.backend() != "jax":
+            raise ValueError(
+                "`update_stats=True` is only supported with the JAX backend."
+            )
+
         self.update_stats = update_stats
 
     @keras_utils.no_automatic_dependency_tracking
