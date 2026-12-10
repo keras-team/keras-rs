@@ -25,6 +25,8 @@ Tensor: TypeAlias = Any
 
 Shape: TypeAlias = Sequence[int | None]
 
+StaticShape: TypeAlias = Sequence[int]
+
 DType: TypeAlias = str
 
 ConstraintLike: TypeAlias = (

@@ -14,8 +14,9 @@ FeatureConfig = distributed_embedding_config.FeatureConfig
 
 GRADIENT_TRAP_DUMMY_NAME = "_gradient_trap_dummy"
 
-EMBEDDING_FEATURE_V2 = tf.tpu.experimental.HardwareFeature.EmbeddingFeature.V2
-UNSUPPORTED = tf.tpu.experimental.HardwareFeature.EmbeddingFeature.UNSUPPORTED
+EmbeddingFeature = tf.tpu.experimental.HardwareFeature.EmbeddingFeature  # pyrefly: ignore[missing-attribute]
+EMBEDDING_FEATURE_V2 = EmbeddingFeature.V2
+UNSUPPORTED = EmbeddingFeature.UNSUPPORTED
 
 
 class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
@@ -25,7 +26,10 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
     def _is_tpu_strategy(cls, strategy: tf.distribute.Strategy) -> bool:
         return isinstance(
             strategy,
-            (tf.distribute.TPUStrategy, tf.distribute.experimental.TPUStrategy),
+            (
+                tf.distribute.TPUStrategy,
+                tf.distribute.experimental.TPUStrategy,  # pyrefly: ignore[missing-attribute]
+            ),
         )
 
     @classmethod
@@ -162,7 +166,7 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
         inputs: dict[str, types.Tensor],
         weights: dict[str, types.Tensor] | None = None,
     ) -> dict[str, types.Tensor]:
-        @tf.custom_gradient  # type: ignore
+        @tf.custom_gradient
         def gradient_trap(
             dummy: types.Tensor,
         ) -> tuple[

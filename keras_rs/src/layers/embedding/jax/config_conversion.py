@@ -19,7 +19,7 @@ from keras_rs.src.types import Nested
 class WrappedKerasInitializer(jax.nn.initializers.Initializer):
     """Wraps a Keras initializer for use in JAX."""
 
-    def __init__(self, initializer: keras.initializers.Initializer):
+    def __init__(self, initializer: keras.initializers.Initializer | str):
         if isinstance(initializer, str):
             initializer = keras.initializers.get(initializer)
         self.initializer = initializer
@@ -47,9 +47,9 @@ class WrappedKerasInitializer(jax.nn.initializers.Initializer):
         # forwards the `seed` attribute to the underlying JAX random functions.
         if key is not None and hasattr(self.initializer, "seed"):
             old_seed = self.initializer.seed
-            self.initializer.seed = key
+            setattr(self.initializer, "seed", key)
             out: jax.Array = self.initializer(shape, dtype)
-            self.initializer.seed = old_seed
+            setattr(self.initializer, "seed", old_seed)
             return out
 
         output: jax.Array = self.initializer(shape, dtype)
@@ -70,7 +70,7 @@ class WrappedJaxInitializer(keras.initializers.Initializer):
 
     def __init__(
         self,
-        initializer: jax.nn.initializers.Initializer,
+        initializer: jax.nn.initializers.Initializer | Callable[..., Any],
         seed: int | keras.random.SeedGenerator | None = None,
     ):
         self.initializer = initializer
@@ -83,7 +83,7 @@ class WrappedJaxInitializer(keras.initializers.Initializer):
         """Converts the interal seed to a JAX random key."""
         seed = self.seed
         if isinstance(seed, int):
-            return jax.random.key(self.seed)
+            return jax.random.key(seed)
         elif isinstance(seed, keras.random.SeedGenerator):
             return jax.random.key(seed.next())
         elif isinstance(seed, jax.Array):
@@ -118,7 +118,7 @@ def keras_to_jax_initializer(
 
 
 def jax_to_keras_initializer(
-    initializer: jax.nn.initializers.Initializer,
+    initializer: jax.nn.initializers.Initializer | Callable[..., Any],
 ) -> keras.initializers.Initializer:
     """Converts a JAX initializer to a Keras initializer.
 
@@ -177,7 +177,7 @@ def keras_to_jte_learning_rate(
 
 
 def jte_to_keras_learning_rate(
-    learning_rate: float | Callable[..., float],
+    learning_rate: float | jax.typing.ArrayLike | Callable[..., Any],
 ) -> float | Callable[..., float]:
     """Converts a JAX TPU Embedding learning rate to a Keras learning rate.
 
@@ -402,10 +402,34 @@ def _keras_to_jte_feature_config(
         table_spec = _keras_to_jte_table_config(feature_config.table)
         table_spec_map[feature_config.table.name] = table_spec
 
+    input_rank = len(feature_config.input_shape)
+    if input_rank == 1:
+        batch_size, sequence_length = feature_config.input_shape[0], None
+    elif input_rank == 2:
+        batch_size, sequence_length = feature_config.input_shape
+    else:
+        raise ValueError(
+            f"Invalid `input_shape` for feature '{feature_config.name}'. "
+            "It must have one or two dimensions, received {input_shape}."
+        )
+
+    if batch_size is None:
+        raise ValueError(
+            f"Invalid `input_shape` for feature '{feature_config.name}'. First"
+            "dimension (batch size) cannot be `None`, received {input_shape}."
+        )
+
+    # For ragged inputs, we omit the second dimension instead of having `None`.
+    input_shape = (
+        (batch_size,)
+        if sequence_length is None
+        else (batch_size, sequence_length)
+    )
+
     return embedding_spec.FeatureSpec(
         name=feature_config.name,
         table_spec=table_spec,
-        input_shape=feature_config.input_shape,
+        input_shape=input_shape,
         output_shape=feature_config.output_shape,
     )
 
