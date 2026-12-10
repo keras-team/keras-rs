@@ -402,11 +402,35 @@ def _keras_to_jte_feature_config(
         table_spec = _keras_to_jte_table_config(feature_config.table)
         table_spec_map[feature_config.table.name] = table_spec
 
+    input_rank = len(feature_config.input_shape)
+    if input_rank == 1:
+        batch_size, sequence_length = feature_config.input_shape[0], None
+    elif input_rank == 2:
+        batch_size, sequence_length = feature_config.input_shape
+    else:
+        raise ValueError(
+            f"Invalid `input_shape` for feature '{feature_config.name}'. "
+            "It must have one or two dimensions, received {input_shape}."
+        )
+
+    if batch_size is None:
+        raise ValueError(
+            f"Invalid `input_shape` for feature '{feature_config.name}'. First"
+            "dimension (batch size) cannot be `None`, received {input_shape}."
+        )
+
+    # For ragged inputs, we omit the second dimension instead of having `None`.
+    input_shape = (
+        (batch_size,)
+        if sequence_length is None
+        else (batch_size, sequence_length)
+    )
+
     return embedding_spec.FeatureSpec(
         name=feature_config.name,
         table_spec=table_spec,
-        input_shape=feature_config.input_shape,  # pyrefly: ignore[bad-argument-type]
-        output_shape=feature_config.output_shape,  # pyrefly: ignore[bad-argument-type]
+        input_shape=input_shape,
+        output_shape=feature_config.output_shape,
     )
 
 

@@ -2,7 +2,7 @@
 
 import math
 import typing
-from typing import Any, Mapping, Sequence, Union
+from typing import Any, Mapping, NamedTuple, Sequence, Union
 
 import jax
 import keras
@@ -36,6 +36,11 @@ else:
 
 ArrayLike = Union[np.ndarray[Any, Any], jax.Array]
 FeatureConfig = config.FeatureConfig
+
+
+class KerasEmbeddingVariables(NamedTuple):
+    table: keras.Variable
+    slot: tuple[keras.Variable, ...]
 
 
 def _get_partition_spec(
@@ -236,7 +241,7 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
         table_specs: Sequence[embedding_spec.TableSpec],
         num_shards: int,
         add_slot_variables: bool,
-    ) -> embedding.EmbeddingVariables:
+    ) -> KerasEmbeddingVariables:
         stacked_table_spec = table_specs[0].stacked_table_spec
         optimizer = stacked_table_spec.optimizer
         num_slot_variables = optimizer.slot_variables_count()
@@ -303,7 +308,7 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
                 slot_initializers, slot_variables
             )
 
-        return embedding.EmbeddingVariables(table_variable, slot_variables)
+        return KerasEmbeddingVariables(table_variable, slot_variables)
 
     @keras_utils.no_automatic_dependency_tracking
     def _sparsecore_init(
@@ -670,9 +675,15 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
     ) -> dict[str, types.Tensor]:
         assert weights is None
 
-        table_and_slots = keras.tree.map_structure(
-            lambda var: var.value, self._table_and_slot_variables
-        )
+        table_and_slots = {
+            name: embedding.EmbeddingVariables(
+                embedding_variables.table.value,
+                tuple(s.value for s in embedding_variables.slot),
+            )
+            for name, embedding_variables in (
+                self._table_and_slot_variables.items()
+            )
+        }
         lookup_func = jax.jit(
             jte_embedding_lookup.embedding_lookup, static_argnames="config"
         )
@@ -765,9 +776,7 @@ class DistributedEmbedding(base_distributed_embedding.DistributedEmbedding):
 
         # Extract only the table variables, not the gradient slot variables.
         table_variables = {
-            name: jax.device_get(
-                embedding_variables.table.value  # pyrefly: ignore[missing-attribute]
-            )
+            name: jax.device_get(embedding_variables.table.value)
             for name, embedding_variables in (
                 self._table_and_slot_variables.items()
             )

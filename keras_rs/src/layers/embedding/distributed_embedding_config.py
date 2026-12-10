@@ -100,20 +100,21 @@ class FeatureConfig:
         name: The name of the feature. Must be defined.
         table: The table in which to look up this feature.
         input_shape: The input shape of the feature. The feature fed into the
-            layer has to match the shape. Note that for ragged dimensions in the
-            input, the dimension provided here presents the maximum value;
-            anything larger will be truncated. Also note that the first
-            dimension represents the global batch size. For example, on TPU,
-            this represents the total number of samples that are dispatched to
-            all the TPUs connected to the current host.
+            layer has to match the shape. The first dimension represents the
+            global batch size. For example, on TPU, this represents the total
+            number of samples that are dispatched to all the TPUs connected to
+            the current host. The second dimension represents the sequence
+            length. It can be `None` for ragged inputs.
         output_shape: The output shape of the feature activation. What is
-            returned by the embedding layer has to match this shape.
+            returned by the embedding layer has to match this shape. The first
+            dimension represents the global batch size. The second dimension is
+            the embedding size.
     """
 
     name: str
     table: TableConfig
     input_shape: types.Shape
-    output_shape: types.Shape
+    output_shape: types.StaticShape
 
     def get_config(self) -> dict[str, Any]:
         return {

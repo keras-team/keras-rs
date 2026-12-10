@@ -308,14 +308,12 @@ def generate_feature_samples(
 
 def stack_shard_and_put_tables(
     table_specs: Nested[TableSpec],
-    tables: Nested[embedding.EmbeddingVariables],
+    tables: Nested[ArrayLike],
     num_shards: int,
     sharding: jax.sharding.Sharding,
 ) -> dict[str, embedding.EmbeddingVariables]:
     sharded_tables = table_stacking.stack_and_shard_tables(
-        table_specs,
-        tables,  # pyrefly: ignore[bad-argument-type]
-        num_shards,
+        table_specs, tables, num_shards
     )
     output: dict[str, embedding.EmbeddingVariables] = jax.device_put(
         jax.tree.map(
