@@ -6,7 +6,6 @@ from typing import Any, Mapping, NamedTuple, Sequence, TypeAlias, TypeVar
 import jax
 import numpy as np
 from jax_tpu_embedding.sparsecore.lib.nn import embedding
-from jax_tpu_embedding.sparsecore.lib.nn import table_stacking
 from jax_tpu_embedding.sparsecore.lib.nn.embedding_spec import FeatureSpec
 
 from keras_rs.src.types import Nested
@@ -29,6 +28,12 @@ class ShardedCooMatrix(NamedTuple):
     col_ids: ArrayLike
     row_ids: ArrayLike
     values: ArrayLike
+
+
+def next_largest_multiple(
+    value: np.ndarray[Any, Any], multiple: int
+) -> np.ndarray[Any, Any]:
+    return ((value + multiple - 1) // multiple) * multiple
 
 
 def convert_to_numpy(
@@ -200,10 +205,10 @@ def stack_and_shard_samples(
     tables_names = preprocessed_inputs.lhs_row_pointers.keys()
     for table_name in tables_names:
         shard_ends = preprocessed_inputs.lhs_row_pointers[table_name]
-        shard_starts = np.array(
+        shard_starts = np.concatenate(
             [
-                0,
-                table_stacking._next_largest_multiple(int(shard_ends[-1]), 8),
+                np.asarray([0]),
+                next_largest_multiple(shard_ends[:-1], 8),
             ]
         )
         out[table_name] = ShardedCooMatrix(
