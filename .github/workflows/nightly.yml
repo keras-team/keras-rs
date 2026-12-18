@@ -46,8 +46,9 @@ jobs:
     env:
       EXIT_GATE_PROJECT: oss-exit-gate-prod
       EXIT_GATE_LOCATION: us
+      EXIT_GATE_PROJECT_NAME: keras-rs
       EXIT_GATE_PACKAGE: keras-rs-nightly
-      EXIT_GATE_REPO: keras-rs-nightly--pypi
+      EXIT_GATE_REPO: keras-rs--pypi
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,4 +164,4 @@ jobs:
           }
           EOF
           gcloud storage cp manifest.json \
-            "gs://${EXIT_GATE_PROJECT}-projects-bucket/${EXIT_GATE_PACKAGE}/pypi/manifests/manifest-${PKG_VER}-${RUN_ID}-${RUN_ATTEMPT}.json"
+            "gs://${EXIT_GATE_PROJECT}-projects-bucket/${EXIT_GATE_PROJECT_NAME}/pypi/manifests/manifest-${PKG_VER}-${RUN_ID}-${RUN_ATTEMPT}.json"
